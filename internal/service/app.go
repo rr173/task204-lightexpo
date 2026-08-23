@@ -134,6 +134,23 @@ func (a *App) ResumeCursor(trialID int64) (float64, error) {
 		}
 		total += d
 	}
+	tr, err := a.trials.GetByID(trialID)
+	if err != nil {
+		return 0, err
+	}
+	art, err := a.artwks.GetByID(tr.ArtworkID)
+	if err != nil {
+		return 0, err
+	}
+	over, err := a.Dose.IsOverLimit(trialID, art.AnnualDoseLimit)
+	if err != nil {
+		return 0, err
+	}
+	if over && tr.Status == model.TrialRunning {
+		if err := a.Control.OverLimit(trialID); err != nil {
+			return 0, err
+		}
+	}
 	return total, nil
 }
 
