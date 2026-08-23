@@ -1,0 +1,4 @@
+# 运行时 SQLite 数据库不入库
+*.db
+*.db-wal
+*.db-shm
