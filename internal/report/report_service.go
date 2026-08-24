@@ -135,7 +135,8 @@ func (s *Service) Supersede(oldReportID, newReportID int64) (*model.Report, erro
 	if err != nil {
 		return nil, err
 	}
-	if oldRep.TrialID == newRep.TrialID {
+	// 版本替代仅限同试验：一个试验的已发布报告不应被另一试验的报告替代。
+	if oldRep.TrialID != newRep.TrialID {
 		return nil, model.ErrForbidden
 	}
 	if err := s.reports.SetStatus(oldReportID, model.ReportSuperseded, ""); err != nil {
