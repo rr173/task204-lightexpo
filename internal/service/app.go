@@ -61,7 +61,7 @@ func New(st *store.Store) (*App, error) {
 //  1. 接收采样批（含去重与逐点校验）；
 //  2. 试验处于 running/paused 才允许积分；sealed/over_limit 拒绝写入；
 //  3. 积分该批次剂量到游标；
-//  4. 若累计剂量越过藏品允许阈值 → 试验自动转 over_limit（只允许复核）。
+//  4. 若累计剂量达到或越过藏品允许阈值 → 试验自动转 over_limit（只允许复核）。
 //
 // 返回批次与积分增量。overLimit=true 表示本次上报触发了超限。
 func (a *App) SubmitSampleAndIntegrate(trialID int64, batchNo string, lightSourceID int64,
@@ -95,12 +95,12 @@ func (a *App) SubmitSampleAndIntegrate(trialID int64, batchNo string, lightSourc
 		return nil, 0, false, err
 	}
 
-	// 超限守卫：越过藏品允许阈值 → 试验转 over_limit。
+	// 超限守卫：累计剂量达到或越过藏品允许阈值 → 试验转 over_limit。
 	art, err := a.artwks.GetByID(tr.ArtworkID)
 	if err != nil {
 		return nil, 0, false, err
 	}
-	over, err := a.Dose.IsOverLimit(trialID, art.AnnualDoseLimit+1)
+	over, err := a.Dose.IsOverLimit(trialID, art.AnnualDoseLimit)
 	if err != nil {
 		return nil, 0, false, err
 	}

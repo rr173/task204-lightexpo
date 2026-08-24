@@ -116,9 +116,9 @@ func (e *Engine) advancePhaseIfNeeded(tr *model.Trial, phases []*model.TrialPhas
 	return e.trials.AdvancePhase(tr.ID, next)
 }
 
-// IsOverLimit 判断试验累计剂量是否越过给定允许阈值（lx·h）。
-// 返回 true 表示超限；超限后试验只能进入复核流程，不允许继续曝光
-// （control 层强制该约束）。
+// IsOverLimit 判断试验累计剂量是否达到或越过给定允许阈值（lx·h）。
+// 返回 true 表示超限；达到上限即视为越界——试验只能进入复核流程，
+// 不允许继续曝光（control 层强制该约束）。
 func (e *Engine) IsOverLimit(trialID int64, allowLimit float64) (bool, error) {
 	if allowLimit <= 0 {
 		return false, model.ErrBadRequest
@@ -127,7 +127,9 @@ func (e *Engine) IsOverLimit(trialID int64, allowLimit float64) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return cursor.AccumulatedDose > allowLimit, nil
+	// 累计剂量达到允许上限（==）即越界：藏品已暴露至年允许上限，
+	// 必须进入超限复核，不得继续曝光。仅严格小于上限时才允许正常继续。
+	return cursor.AccumulatedDose >= allowLimit, nil
 }
 
 // GetCursor 返回试验的积分游标。
