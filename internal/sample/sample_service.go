@@ -88,8 +88,10 @@ func (s *Service) SubmitBatch(trialID int64, batchNo string, lightSourceID int64
 	}
 	pointsOut := make([]*model.SamplePoint, 0, len(points))
 	for _, p := range points {
+		// 光谱权重为 0（上报未指定，JSON 缺省即零值）或非法负值时，
+		// 回退到当前光源的默认权重，避免采样点以 0 权重落库导致剂量积分失真。
 		w := p.SpectralWeight
-		if w < 0 {
+		if w <= 0 {
 			w = src.DefaultWeight
 		}
 		pointsOut = append(pointsOut, &model.SamplePoint{
