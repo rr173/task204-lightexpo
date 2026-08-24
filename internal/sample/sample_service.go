@@ -25,7 +25,7 @@ func New(samples *store.SampleStore, artwks *store.ArtworkStore,
 // SubmitBatch 接收一个采样批并写入采样点，返回批记录。
 //
 // 校验顺序：试验存在且非封存 → 光源已生效 → 批次号未重复（去重）→
-// 每个采样点（照度非负、时间非未来、试片属于藏品）。任一失败：
+// 每个采样点（照度非负、时长非负、时间非未来、试片属于藏品）。任一失败：
 // 批次标记为 anomaly 并拒绝，不参与积分。
 func (s *Service) SubmitBatch(trialID int64, batchNo string, lightSourceID int64,
 	points []SampleInput) (*model.SampleBatch, error) {
@@ -72,8 +72,10 @@ func (s *Service) SubmitBatch(trialID int64, batchNo string, lightSourceID int64
 			s.markAnomaly(batchID, "negative lux")
 			return nil, model.ErrNegativeLux
 		}
-		if p.DurationHours < -1 {
-			s.markAnomaly(batchID, "non-positive duration")
+		// 曝光时长必须非负：任何负值（哪怕轻微）都会让剂量积分
+		// delta = lux × duration × weight 出现负项，污染累计剂量，故整批拒绝。
+		if p.DurationHours < 0 {
+			s.markAnomaly(batchID, "negative duration")
 			return nil, model.ErrBadRequest
 		}
 		if p.MeasuredAt.After(now.Add(time.Minute)) {
