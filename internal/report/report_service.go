@@ -106,13 +106,15 @@ func (s *Service) Submit(reportID int64) (*model.Report, error) {
 }
 
 // Publish 发布报告：pending_review → published。
-// 封存试验允许首次发布，但已发布版本不可覆盖（只能走替代）。
+// 草稿必须先经 Submit 提交复核后才能发布；封存试验允许首次发布，
+// 但已发布版本不可覆盖（只能走替代）。
 func (s *Service) Publish(reportID int64) (*model.Report, error) {
 	rep, err := s.reports.GetByID(reportID)
 	if err != nil {
 		return nil, err
 	}
-	if rep.Status == model.ReportPending {
+	// 只有待复核报告可直接发布，草稿须先 Submit，已发布/已替代不可重复发布。
+	if rep.Status != model.ReportPending {
 		return nil, model.ErrForbidden
 	}
 	if err := s.reports.SetStatus(reportID, model.ReportPublished,
