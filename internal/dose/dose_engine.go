@@ -92,28 +92,35 @@ func (e *Engine) IntegrateBatch(trialID, batchID int64) (float64, error) {
 }
 
 // advancePhaseIfNeeded 若累计剂量越过当前阶段目标且存在后续阶段，则推进试验阶段。
+//
+// 每次达到当前阶段目标只前进一个阶段：定位到当前阶段在有序列表中的位置，
+// 若存在下一阶段则将游标推进到该阶段的 seq，从而保留后续阶段的顺序，
+// 避免单个采样批跨过目标后跳过中间阶段。
 func (e *Engine) advancePhaseIfNeeded(tr *model.Trial, phases []*model.TrialPhase, total float64) error {
 	if len(phases) == 0 {
 		return nil
 	}
-	var current *model.TrialPhase
-	for _, p := range phases {
+	// phases 按 seq 升序返回，索引 i 对应第 (i+1) 个阶段。
+	idx := -1
+	for i, p := range phases {
 		if p.Seq == tr.CurrentPhase {
-			current = p
+			idx = i
 			break
 		}
 	}
-	if current == nil || current.TargetDose <= 0 {
+	if idx < 0 {
 		return nil
 	}
-	if total < current.TargetDose {
+	current := phases[idx]
+	if current.TargetDose <= 0 || total < current.TargetDose {
 		return nil
 	}
-	if tr.CurrentPhase >= len(phases) {
+	// 已是最后一个阶段：不越过末尾。
+	if idx >= len(phases)-1 {
 		return nil
 	}
-	next := tr.CurrentPhase + 2
-	return e.trials.AdvancePhase(tr.ID, next)
+	next := phases[idx+1]
+	return e.trials.AdvancePhase(tr.ID, next.Seq)
 }
 
 // IsOverLimit 判断试验累计剂量是否越过给定允许阈值（lx·h）。
