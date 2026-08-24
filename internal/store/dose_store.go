@@ -93,7 +93,12 @@ func NewPauseStore(db *sql.DB) *PauseStore { return &PauseStore{db: db} }
 
 // Insert 记录暂停事件。
 func (p *PauseStore) Insert(e *model.PauseEvent) (int64, error) {
-	res, err := p.db.Exec(
+	return p.InsertTx(p.db, e)
+}
+
+// InsertTx 在给定事务中记录暂停事件，便于与状态转换等操作同事务提交。
+func (p *PauseStore) InsertTx(db execer, e *model.PauseEvent) (int64, error) {
+	res, err := db.Exec(
 		`INSERT INTO pause_events(trial_id,reason,paused_at,resumed_at) VALUES(?,?,?,?)`,
 		e.TrialID, e.Reason, e.PausedAt.Format(time.RFC3339Nano),
 		formatTimeOrEmpty(e.ResumedAt))

@@ -8,6 +8,12 @@ import (
 	"task204-lightexpo/internal/model"
 )
 
+// execer 抽象 *sql.DB 与 *sql.Tx 共同的 Exec 能力，使状态转换等
+// 原子操作既可在 DB 上独立执行，也可在事务中执行。
+type execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
 // LightSourceStore 管理光源配置的持久化。
 type LightSourceStore struct{ db *sql.DB }
 
@@ -81,6 +87,10 @@ type TrialStore struct{ db *sql.DB }
 
 // NewTrialStore 构造试验存储。
 func NewTrialStore(db *sql.DB) *TrialStore { return &TrialStore{db: db} }
+
+// DB 暴露底层句柄，供编排层（如控制服务）开启事务，使状态转换与
+// 副作用在同一事务内原子提交。
+func (t *TrialStore) DB() *sql.DB { return t.db }
 
 // Create 创建试验（初始 planning 状态、当前阶段 1）。
 func (t *TrialStore) Create(tr *model.Trial) (int64, error) {
@@ -170,6 +180,49 @@ func (t *TrialStore) SetStatus(id int64, status, at string) error {
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return model.ErrNotFound
+	}
+	return nil
+}
+
+// TransitionStatus 原子地转换试验状态：仅当当前状态等于 from 时，
+// 才更新为 to（并按目标状态写入对应时间戳）。受影响行数为 0 时返回
+// ErrConflict，表示并发请求已抢先转换（或试验不存在/状态不符）。
+//
+// 数据库串行化并发写：同一试验上多个并发调用中，只有一个能把
+// from 改为 to；其余读到目标行状态已变而受影响 0 行，安全失败。
+// 在事务中执行可让状态转换与副作用（如插入暂停事件）一同提交。
+func (t *TrialStore) TransitionStatus(id int64, from, to, at string) error {
+	return t.TransitionStatusTx(t.db, id, from, to, at)
+}
+
+// TransitionStatusTx 是 TransitionStatus 的事务版本，在给定 tx 上执行，
+// 便于与同事务内的其他写入（暂停事件插入）一起原子提交或回滚。
+func (t *TrialStore) TransitionStatusTx(db execer, id int64, from, to, at string) error {
+	var (
+		res sql.Result
+		err error
+	)
+	switch to {
+	case model.TrialRunning:
+		res, err = db.Exec(`UPDATE trials SET status=?, started_at=? WHERE id=? AND status=?`, to, at, id, from)
+	case model.TrialCompleted:
+		res, err = db.Exec(`UPDATE trials SET status=?, completed_at=? WHERE id=? AND status=?`, to, at, id, from)
+	case model.TrialSealed:
+		res, err = db.Exec(`UPDATE trials SET status=?, sealed_at=? WHERE id=? AND status=?`, to, at, id, from)
+	default:
+		res, err = db.Exec(`UPDATE trials SET status=? WHERE id=? AND status=?`, to, id, from)
+	}
+	if err != nil {
+		return fmt.Errorf("transition trial status: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("transition trial status: %w", err)
+	}
+	if n == 0 {
+		// 行不存在，或当前状态已非 from（并发已抢先转换）。区分二者无意义：
+		// 调用方都应得到"冲突"语义——转换未发生。
+		return model.ErrConflict
 	}
 	return nil
 }

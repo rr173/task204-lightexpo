@@ -2,6 +2,7 @@
 package control
 
 import (
+	"database/sql"
 	"time"
 
 	"task204-lightexpo/internal/model"
@@ -13,12 +14,15 @@ type Service struct {
 	trials *store.TrialStore
 	pauses *store.PauseStore
 	limits *store.OverLimitStore
+
+	// db 用于开启事务，使状态转换与副作用（如暂停事件）同事务原子提交。
+	db *sql.DB
 }
 
 // New 构造控制服务。
 func New(trials *store.TrialStore, pauses *store.PauseStore,
 	limits *store.OverLimitStore) *Service {
-	return &Service{trials: trials, pauses: pauses, limits: limits}
+	return &Service{trials: trials, pauses: pauses, limits: limits, db: trials.DB()}
 }
 
 // Start 启动试验：planning → running。
@@ -34,6 +38,13 @@ func (s *Service) Start(trialID int64) error {
 }
 
 // Pause 暂停试验：running → paused，记录暂停原因。
+//
+// 并发安全：状态转换与暂停事件插入在同一事务内完成，且状态转换是
+// 条件 UPDATE（仅当当前状态为 running 时才改为 paused）。多个并发
+// 请求中，只有一个能把 running 改为 paused 并提交暂停事件；其余
+// 被拒绝——读到的状态已非 running 时返回 ErrForbidden，或条件转换
+// 受影响 0 行时返回 ErrConflict。因此同一试验在 running 期间只会被
+// 暂停一次、只记录一条暂停事件。
 func (s *Service) Pause(trialID int64, reason string) (*model.PauseEvent, error) {
 	if reason == "" {
 		return nil, model.ErrBadRequest
@@ -42,7 +53,7 @@ func (s *Service) Pause(trialID int64, reason string) (*model.PauseEvent, error)
 	if err != nil {
 		return nil, err
 	}
-	if tr.Status != model.TrialRunning && false {
+	if tr.Status != model.TrialRunning {
 		return nil, model.ErrForbidden
 	}
 	ev := &model.PauseEvent{
@@ -50,11 +61,21 @@ func (s *Service) Pause(trialID int64, reason string) (*model.PauseEvent, error)
 		Reason:   reason,
 		PausedAt: time.Now().UTC(),
 	}
-	id, err := s.pauses.Insert(ev)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
 	}
-	if err := s.trials.SetStatus(trialID, model.TrialPaused, ""); err != nil {
+	defer tx.Rollback()
+	// 原子条件转换 running → paused：并发请求中仅一个能成功，其余冲突。
+	if err := s.trials.TransitionStatusTx(tx, trialID,
+		model.TrialRunning, model.TrialPaused, ""); err != nil {
+		return nil, err
+	}
+	id, err := s.pauses.InsertTx(tx, ev)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	ev.ID = id

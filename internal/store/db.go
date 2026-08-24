@@ -30,10 +30,18 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
+	// 单连接串行化所有写事务，避免并发写引发 "database is locked"。
+	// 试验状态转换等原子操作依赖写事务排队，而非并发写失败。
+	db.SetMaxOpenConns(1)
 	// 单写者、强一致性；WAL 便于崩溃后重启恢复。
 	if _, err := db.Exec(`PRAGMA journal_mode=WAL`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("set wal: %w", err)
+	}
+	// 并发写排队等待的时长：状态转换等短事务在锁竞争时重试而非立即失败。
+	if _, err := db.Exec(`PRAGMA busy_timeout=5000`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("set busy_timeout: %w", err)
 	}
 	if _, err := db.Exec(`PRAGMA foreign_keys=ON`); err != nil {
 		db.Close()
