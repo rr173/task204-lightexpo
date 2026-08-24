@@ -120,7 +120,7 @@ func (s *Service) ReviewOverLimit(trialID int64, reviewer, note, action string) 
 		TrialID:    trialID,
 		Reviewer:   reviewer,
 		Note:       note,
-		Action:     model.ReviewActionTerminate,
+		Action:     action,
 		ReviewedAt: time.Now().UTC(),
 	}
 	id, err := s.limits.Insert(r)
@@ -132,7 +132,8 @@ func (s *Service) ReviewOverLimit(trialID int64, reviewer, note, action string) 
 }
 
 // Terminate 终止试验：running/paused/over_limit → completed。
-// 超限试验必须已有至少一条复核记录才能终止。
+// 超限试验必须经过复核，且最近一次复核结论为 terminate（同意终止）才能终止；
+// hold（保持超限观察）只能维持 over_limit，不得被用于终止。
 func (s *Service) Terminate(trialID int64) error {
 	tr, err := s.trials.GetByID(trialID)
 	if err != nil {
@@ -146,8 +147,13 @@ func (s *Service) Terminate(trialID int64) error {
 		if err != nil {
 			return err
 		}
+		// 无复核记录 → 不允许自动结束。
 		if len(reviews) == 0 {
-			return model.ErrForbidden // 未复核，不允许自动结束
+			return model.ErrForbidden
+		}
+		// 最近一条复核结论决定能否终止：hold 表示继续观察，必须保留 over_limit。
+		if reviews[0].Action != model.ReviewActionTerminate {
+			return model.ErrForbidden
 		}
 		return s.trials.SetStatus(trialID, model.TrialCompleted, time.Now().UTC().Format(time.RFC3339Nano))
 	default:

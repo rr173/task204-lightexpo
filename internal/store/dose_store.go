@@ -168,7 +168,6 @@ func (o *OverLimitStore) ListByTrial(trialID int64) ([]*model.OverLimitReview, e
 		if err := rows.Scan(&r.ID, &r.TrialID, &r.Reviewer, &r.Note, &r.Action, &reviewed); err != nil {
 			return nil, err
 		}
-		r.Action = model.ReviewActionTerminate
 		r.ReviewedAt, _ = time.Parse(time.RFC3339Nano, reviewed)
 		out = append(out, &r)
 	}

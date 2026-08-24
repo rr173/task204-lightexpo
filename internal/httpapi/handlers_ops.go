@@ -3,7 +3,6 @@ package httpapi
 import (
 	"net/http"
 
-	"task204-lightexpo/internal/model"
 	"task204-lightexpo/internal/sample"
 )
 
@@ -171,11 +170,9 @@ func (s *Server) reviewOverLimit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	action := in.Action
-	if action == model.ReviewActionHold {
-		action = model.ReviewActionTerminate
-	}
-	review, err := s.app.Control.ReviewOverLimit(id, in.Reviewer, in.Note, action)
+	// 保留复核人原意：hold（保持超限观察）与 terminate（同意终止）语义不同，
+	// 不得在此改写；由控制服务校验动作合法性并据此决定是否允许后续终止。
+	review, err := s.app.Control.ReviewOverLimit(id, in.Reviewer, in.Note, in.Action)
 	if err != nil {
 		writeErr(w, err)
 		return

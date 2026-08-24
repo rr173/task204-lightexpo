@@ -62,3 +62,48 @@ func TestPauseResumeAndOverLimitReviewGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestOverLimitReviewHoldBlocksTermination 验证 hold（保持超限观察）复核
+// 只能保留 over_limit，不得被用于终止；只有 terminate 复核才允许终止。
+func TestOverLimitReviewHoldBlocksTermination(t *testing.T) {
+	s, trials, trialID := newControlFixture(t)
+	if err := s.Start(trialID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.OverLimit(trialID); err != nil {
+		t.Fatal(err)
+	}
+
+	// hold 复核：试验必须停留在 over_limit。
+	review, err := s.ReviewOverLimit(trialID, "reviewer-1", "继续观察", model.ReviewActionHold)
+	if err != nil {
+		t.Fatalf("hold review: %v", err)
+	}
+	if review.Action != model.ReviewActionHold {
+		t.Fatalf("hold review action must be preserved, got %s", review.Action)
+	}
+	tr, err := trials.GetByID(trialID)
+	if err != nil || tr.Status != model.TrialOverLimit {
+		t.Fatalf("hold review must keep trial over_limit, got status=%s err=%v", tr.Status, err)
+	}
+	if err := s.Terminate(trialID); err != model.ErrForbidden {
+		t.Fatalf("hold review must block terminate, got %v", err)
+	}
+
+	// 复核记录读回后 action 仍应为 hold（不得被存储层改写为 terminate）。
+	reviews, err := s.Reviews(trialID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reviews) != 1 || reviews[0].Action != model.ReviewActionHold {
+		t.Fatalf("stored review action = %q, want hold", reviews[0].Action)
+	}
+
+	// 改判为 terminate 复核后，终止才被允许。
+	if _, err := s.ReviewOverLimit(trialID, "reviewer-2", "同意终止", model.ReviewActionTerminate); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Terminate(trialID); err != nil {
+		t.Fatalf("terminate review should allow terminate, got %v", err)
+	}
+}
